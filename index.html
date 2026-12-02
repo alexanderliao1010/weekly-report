@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>每週工作回報</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1f2933;--sub:#6b7785;--line:#e3e7ec;--pri:#1f5fbf;--ok:#1a8f4c;--warn:#d98a00;--bad:#d03a3a}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);font-size:15px}
+header{position:sticky;top:0;z-index:5;background:var(--pri);color:#fff;padding:10px 12px}
+header .row{display:flex;align-items:center;gap:8px;justify-content:space-between}
+header h1{font-size:17px;margin:0}
+header button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:14px}
+.weeknav{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px}
+.weeknav b{font-size:15px}
+#sync{font-size:12px;opacity:.9}
+#who{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line)}
+#who button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;font-size:14px}
+#who button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+main{padding:12px;max-width:980px;margin:0 auto}
+.card{background:var(--card);border-radius:12px;padding:12px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.card h2{font-size:16px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
+.card h3{font-size:14px;margin:10px 0 6px;color:var(--sub)}
+.kpi{display:flex;gap:8px;flex-wrap:wrap}
+.kpi div{flex:1 1 90px;background:var(--bg);border-radius:10px;padding:8px;text-align:center}
+.kpi b{display:block;font-size:20px}
+.kpi span{font-size:12px;color:var(--sub)}
+.bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ok)}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px 4px;text-align:center;border-bottom:1px solid var(--line);font-size:13px}
+td.t,th.t{text-align:left}
+input[type=checkbox]{width:20px;height:20px}
+input[type=text],input[type=date],input[type=number],select,textarea{width:100%;padding:7px;border:1px solid var(--line);border-radius:8px;font-size:14px;background:#fff;font-family:inherit}
+textarea{min-height:56px;resize:vertical}
+.item{border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px}
+.item.late{border-color:var(--bad);background:#fff6f6}
+.item.done{opacity:.6}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.grid .full{grid-column:1/-1}
+label{font-size:12px;color:var(--sub);display:block;margin-bottom:2px}
+.btn{border:0;background:var(--pri);color:#fff;border-radius:8px;padding:8px 12px;font-size:14px}
+.btn.g{background:#fff;color:var(--pri);border:1px solid var(--pri)}
+.btn.r{background:#fff;color:var(--bad);border:1px solid var(--bad);padding:4px 8px;font-size:12px}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bg);color:var(--sub);margin-left:4px}
+.tag.late{background:var(--bad);color:#fff}
+.muted{color:var(--sub);font-size:13px}
+dialog{border:0;border-radius:14px;padding:16px;width:min(92vw,420px)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><h1>每週工作回報</h1><div><span id="sync"></span> <button onclick="reload()">重新整理</button> <button onclick="openSet()">設定</button></div></div>
+  <div class="weeknav"><button onclick="shiftWeek(-1)">◀</button><b id="wk"></b><button onclick="shiftWeek(1)">▶</button><button onclick="thisWeek()">本週</button></div>
+</header>
+<nav id="who"></nav>
+<main id="app"></main>
+
+<dialog id="dlg">
+  <h2 style="margin-top:0">連線設定</h2>
+  <p class="muted">資料存在私有 repo 的 data.json。Token 只存在這支手機/瀏覽器,不會上傳。</p>
+  <label>GitHub 帳號</label><input type="text" id="c_owner">
+  <label style="margin-top:8px">資料 repo(私有)</label><input type="text" id="c_repo">
+  <label style="margin-top:8px">Token(需有該 repo 的 Contents 讀寫權限)</label><input type="text" id="c_token" placeholder="github_pat_...">
+  <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" onclick="saveSet()">儲存並連線</button><button class="btn g" onclick="dlg.close()">取消</button></div>
+</dialog>
+
+<script>
+const ADVISOR='交辦顧問';
+const DEFAULT_MEMBERS=['軒軒','花花','GiGi','Joan','小芸',ADVISOR];
+let MEMBERS=DEFAULT_MEMBERS.slice();
+const DAYS=['日','一','二','三','四','五','六'];
+const STATUS_P=['進行中','卡關','完成'];
+const STATUS_A=['未處理','處理中','完成'];
+const $=s=>document.querySelector(s);
+const dlg=$('#dlg');
+let S={data:null,sha:null,who:localStorage.getItem('wr_who')||'總覽',ws:startOfWeek(new Date()),timer:null};
+
+/* ---------- 日期 ---------- */
+function pad(n){return String(n).padStart(2,'0')}
+function fmt(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function parse(s){const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)}
+function addDays(d,n){const x=new Date(d);x.setDate(x.getDate()+n);return x}
+function startOfWeek(d){return fmt(addDays(d,-d.getDay()))} // 週日~週六
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Math.random().toString(36).slice(2,9);
+const today=()=>fmt(new Date());
+const weekEnd=ws=>fmt(addDays(parse(ws),6));
+const weekDates=ws=>[0,1,2,3,4,5,6].map(i=>fmt(addDays(parse(ws),i)));
+
+/* ---------- 預設資料 ---------- */
+function defaultData(){
+  return{
+    routines:[    ],
+    members:DEFAULT_MEMBERS.slice(),
+    weeks:{},adhoc:[],checks:{},summaries:{}
+  };
+}
+
+/* ---------- 儲存(GitHub) ---------- */
+const cfg=()=>{try{return JSON.parse(localStorage.getItem('wr_cfg')||'{}')}catch(e){return{}}};
+function setSync(t){$('#sync').textContent=t}
+function b64enc(str){const b=new TextEncoder().encode(str);let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return btoa(s)}
+function b64dec(c){return new TextDecoder().decode(Uint8Array.from(atob(c.replace(/\n/g,'')),ch=>ch.charCodeAt(0)))}
+async function gh(method,body){
+  const c=cfg();
+  const r=await fetch(`https://api.github.com/repos/${c.owner}/${c.repo}/contents/data.json`,{
+    method,headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github+json','Content-Type':'application/json'},
+    body:body?JSON.stringify(body):undefined,cache:'no-store'});
+  return r;
+}
+async function load(){
+  const c=cfg();
+  if(!c.token){
+    S.data=JSON.parse(localStorage.getItem('wr_local')||'null')||defaultData();
+    setSync('本機模式');render();return;
+  }
+  setSync('載入中…');
+  try{
+    const r=await gh('GET');
+    if(r.status===404){S.data=defaultData();S.sha=null;setSync('新資料');await flush();}
+    else if(!r.ok){throw new Error(r.status)}
+    else{const j=await r.json();S.sha=j.sha;S.data=JSON.parse(b64dec(j.content));setSync('已同步')}
+  }catch(e){
+    setSync('連線失敗('+e.message+')');
+    S.data=S.data||JSON.parse(localStorage.getItem('wr_local')||'null')||defaultData();
+  }
+  render();
+}
+function save(){
+  localStorage.setItem('wr_local',JSON.stringify(S.data));
+  if(!cfg().token){return}
+  setSync('待儲存…');
+  clearTimeout(S.timer);S.timer=setTimeout(flush,800);
+}
+async function flush(retry){
+  try{
+    const body={message:'update '+new Date().toISOString(),content:b64enc(JSON.stringify(S.data,null,1))};
+    if(S.sha)body.sha=S.sha;
+    let r=await gh('PUT',body);
+    if((r.status===409||r.status===422)&&!retry){
+      const g=await gh('GET');if(g.ok){S.sha=(await g.json()).sha}
+      return flush(true);
+    }
+    if(!r.ok)throw new Error(r.status);
+    S.sha=(await r.json()).content.sha;setSync('已同步');
+  }catch(e){setSync('儲存失敗('+e.message+')')}
+}
+function reload(){load()}
+
+/* ---------- 週資料 ---------- */
+function ensureWeek(ws){
+  const D=S.data;
+  if(D.weeks[ws])return D.weeks[ws];
+  const prev=Object.keys(D.weeks).filter(k=>k<ws).sort().pop();
+  const rows=[];
+  if(prev){
+    D.weeks[prev].projects.filter(p=>p.status!=='完成').forEach(p=>{
+      rows.push({...p,id:uid(),work:p.next||p.work,next:'',help:'',progress:p.progress||0});
+    });
+  }
+  D.weeks[ws]={projects:rows};
+  return D.weeks[ws];
+}
+function periodKey(r,date,ws){
+  if(r.freq==='daily')return date;
+  if(r.freq==='weekly')return ws;
+  return ws.slice(0,7); // monthly:以該週週日所屬月份
+}
+function ckKey(r,who,per){return r.id+'|'+who+'|'+per}
+function mine(r,who){return r.owner==='全員'||r.owner===who}
+function adhocFor(who,ws){
+  const we=weekEnd(ws);
+  return S.data.adhoc.filter(a=>a.owner===who&&a.created<=we&&(a.status!=='完成'||(a.doneDate&&a.doneDate>=ws&&a.doneDate<=we)));
+}
+function stats(who,ws){
+  const D=S.data,wk=ensureWeek(ws),ds=weekDates(ws);
+  let total=0,done=0;
+  (who===ADVISOR?[]:D.routines.filter(r=>mine(r,who))).forEach(r=>{
+    if(r.freq==='daily'){[1,2,3,4,5].forEach(i=>{total++;if(D.checks[ckKey(r,who,ds[i])])done++})}
+    else{total++;if(D.checks[ckKey(r,who,periodKey(r,null,ws))])done++}
+  });
+  const ps=who===ADVISOR?[]:wk.projects.filter(p=>p.owner===who&&(p.name||p.work));
+  ps.forEach(p=>{total++;if(p.status==='完成')done++});
+  const as=adhocFor(who,ws).filter(a=>a.title);
+  as.forEach(a=>{total++;if(a.status==='完成')done++});
+  const late=as.filter(a=>a.status!=='完成'&&a.due&&a.due<today()).length;
+  return{total,done,pct:total?Math.round(done*100/total):0,projects:ps.length,stuck:ps.filter(p=>p.status==='卡關').length,adhocOpen:as.filter(a=>a.status!=='完成').length,late};
+}
+
+/* ---------- 畫面 ---------- */
+function renderWho(){
+  $('#who').innerHTML=['總覽',...MEMBERS].map(m=>`<button class="${S.who===m?'on':''}" onclick="setWho('${m}')">${m}</button>`).join('');
+}
+function setWho(m){S.who=m;localStorage.setItem('wr_who',m);render()}
+function shiftWeek(n){S.ws=fmt(addDays(parse(S.ws),7*n));render()}
+function thisWeek(){S.ws=startOfWeek(new Date());render()}
+
+function render(){
+  if(!S.data)return;
+  if(!S.data.members)S.data.members=DEFAULT_MEMBERS.slice();
+  if(!S.data.advisorAdded){S.data.advisorAdded=1;if(!S.data.members.includes(ADVISOR))S.data.members.push(ADVISOR);save();}
+  MEMBERS=S.data.members;
+  if(S.who!=='總覽'&&!MEMBERS.includes(S.who))S.who='總覽';
+  $('#wk').textContent=S.ws.replace(/-/g,'/')+' – '+weekEnd(S.ws).slice(5).replace('-','/');
+  renderWho();
+  $('#app').innerHTML=S.who==='總覽'?viewOverview():viewPerson(S.who);
+}
+
+function viewOverview(){
+  const rows=MEMBERS.map(m=>{
+    const s=stats(m,S.ws),sm=S.data.summaries[S.ws+'|'+m]||{};
+    return`<div class="card"><h2>${m}<span class="tag">${s.total?s.pct+'%':'尚無項目'}</span></h2>
+      <div class="bar"><i style="width:${s.pct}%"></i></div>
+      <div class="kpi" style="margin-top:8px">
+        <div><b>${s.done}/${s.total}</b><span>完成/總項</span></div>
+        ${m===ADVISOR?'':`<div><b>${s.projects}</b><span>專案${s.stuck?`(卡關${s.stuck})`:''}</span></div>`}
+        <div><b>${s.adhocOpen}</b><span>交辦未完成${s.late?`(逾期${s.late})`:''}</span></div>
+      </div>
+      ${sm.hi?`<h3>本週重點</h3><div>${esc(sm.hi).replace(/\n/g,'<br>')}</div>`:''}
+      ${sm.pb?`<h3>問題</h3><div>${esc(sm.pb).replace(/\n/g,'<br>')}</div>`:''}
+      <div style="margin-top:8px"><button class="btn g" onclick="setWho('${m}')">查看明細</button> <button class="btn g" onclick="copyText('${m}')">複製週報文字</button></div></div>`;
+  }).join('');
+  const mg=isAdmin()?`<div class="card"><h2>人員管理<span><button class="btn g" onclick="chgPw()">變更密碼</button> <button class="btn g" onclick="lockAdmin()">鎖定</button></span></h2>
+    ${MEMBERS.map(m=>`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span>${esc(m)}</span><button class="btn r" onclick="delMember(${JSON.stringify(m).replace(/"/g,'&quot;')})">刪除</button></div>`).join('')||'<div class="muted">尚無人員</div>'}
+    <div style="display:flex;gap:8px;margin-top:8px"><input type="text" id="nm" placeholder="新人員姓名"><button class="btn" style="white-space:nowrap" onclick="addMember()">新增人員</button></div>
+    <div class="muted" style="margin-top:6px">刪除只是隱藏,歷史資料會保留;之後用同名字再新增就會恢復。</div></div>`
+  :`<div class="card"><h2>人員管理</h2><div class="muted" style="margin-bottom:8px">新增或刪除人員需要管理密碼。</div><button class="btn" onclick="unlockAdmin()">輸入管理密碼</button></div>`;
+  return rows+mg;
+}
+/* ---------- 管理密碼 ---------- */
+const isAdmin=()=>sessionStorage.getItem('wr_admin')==='1';
+async function sha(str){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function setPw(){
+  const a=prompt('設定新的管理密碼(至少 4 碼):');if(a===null)return false;
+  if(a.length<4){alert('密碼至少 4 碼');return false}
+  const b=prompt('再輸入一次確認:');if(a!==b){alert('兩次輸入不一致');return false}
+  const salt=uid()+uid();
+  S.data.admin={salt,hash:await sha(salt+a)};save();return true;
+}
+async function unlockAdmin(){
+  if(!S.data.admin||!S.data.admin.hash){if(await setPw()){sessionStorage.setItem('wr_admin','1');render()}return}
+  const a=prompt('請輸入管理密碼:');if(a===null)return;
+  if(await sha(S.data.admin.salt+a)===S.data.admin.hash){sessionStorage.setItem('wr_admin','1');render()}
+  else alert('密碼錯誤');
+}
+async function chgPw(){
+  const a=prompt('請輸入目前的管理密碼:');if(a===null)return;
+  if(await sha(S.data.admin.salt+a)!==S.data.admin.hash){alert('密碼錯誤');return}
+  if(await setPw())alert('密碼已更新');
+}
+function lockAdmin(){sessionStorage.removeItem('wr_admin');render()}
+function addMember(){
+  if(!isAdmin())return;
+  const n=$('#nm').value.trim();if(!n)return;
+  if(n==='總覽'||n==='全員'){alert('這個名稱不能使用');return}
+  if(MEMBERS.includes(n)){alert('已有這位人員');return}
+  S.data.members.push(n);save();render();
+}
+function delMember(n){
+  if(!isAdmin())return;
+  if(!confirm('刪除「'+n+'」?(歷史資料會保留,不會真的清掉)'))return;
+  S.data.members=S.data.members.filter(m=>m!==n);save();render();
+}
+
+function adhocCard(who){
+  const ws=S.ws,td=today();
+  let h='';
+  const as=adhocFor(who,ws).sort((a,b)=>(a.status==='完成')-(b.status==='完成')||(a.due||'9').localeCompare(b.due||'9'));
+  h+=`<div class="card"><h2>三、老闆臨時交辦<button class="btn" onclick="addAdhoc('${who}')">＋新增</button></h2>`;
+  if(!as.length)h+=`<div class="muted">本週沒有交辦事項</div>`;
+  as.forEach(a=>{
+    const late=a.status!=='完成'&&a.due&&a.due<td;
+    h+=`<div class="item ${late?'late':''} ${a.status==='完成'?'done':''}"><div class="grid">
+      <div class="full"><label>事項${late?'<span class="tag late">逾期</span>':''}${a.created<ws?'<span class="tag">上週帶入</span>':''}</label><input type="text" value="${esc(a.title)}" onchange="upA('${a.id}','title',this.value)"></div>
+      <div><label>交辦日</label><input type="date" value="${a.created}" onchange="upA('${a.id}','created',this.value)"></div>
+      <div><label>期限</label><input type="date" value="${a.due||''}" onchange="upA('${a.id}','due',this.value)"></div>
+      <div><label>狀態</label><select onchange="upA('${a.id}','status',this.value)">${STATUS_A.map(x=>`<option ${x===a.status?'selected':''}>${x}</option>`).join('')}</select></div>
+      <div><label>完成說明</label><input type="text" value="${esc(a.note)}" onchange="upA('${a.id}','note',this.value)"></div>
+    </div><div style="text-align:right;margin-top:6px"><button class="btn r" onclick="delA('${a.id}')">刪除</button></div></div>`;
+  });
+  h+=`</div>`;
+  return h;
+}
+
+
+function viewPerson(who){
+  const D=S.data,ws=S.ws,wk=ensureWeek(ws),ds=weekDates(ws),td=today();
+  const s=stats(who,ws);
+  if(who===ADVISOR)return `<div class="card"><h2>${who} 交辦事項<span class="tag">${s.done}/${s.total}</span></h2><div class="bar"><i style="width:${s.pct}%"></i></div><div class="muted" style="margin-top:6px">這裡只記錄老闆交辦的事項。</div></div>`+adhocCard(who);
+  const sm=D.summaries[ws+'|'+who]||{hi:'',pb:'',nx:''};
+  const rs=D.routines.filter(r=>mine(r,who));
+  const rt=f=>rs.filter(r=>r.freq===f);
+
+  // 例行
+  let h=`<div class="card"><h2>${who} 本週完成率<span class="tag">${s.total?s.pct+'%':'尚無項目'}</span></h2><div class="bar"><i style="width:${s.pct}%"></i></div>
+   <div class="kpi" style="margin-top:8px"><div><b>${s.done}/${s.total}</b><span>完成/總項</span></div><div><b>${s.projects}</b><span>專案</span></div><div><b>${s.adhocOpen}</b><span>交辦未完成</span></div></div></div>`;
+
+  h+=`<div class="card"><h2>一、例行工作</h2>`;
+  const daily=rt('daily');
+  h+=`<h3>每日</h3>`;
+  if(daily.length){
+    h+=`<div class="scroll"><table><tr><th class="t">項目</th>${[1,2,3,4,5].map(i=>`<th ${ds[i]===td?'style="color:var(--pri)"':''}>${DAYS[i]}<br><small>${ds[i].slice(8)}</small></th>`).join('')}</tr>`;
+    daily.forEach(r=>{h+=`<tr><td class="t">${esc(r.title)}</td>${[1,2,3,4,5].map(i=>ds[i]).map(d=>`<td><input type="checkbox" ${D.checks[ckKey(r,who,d)]?'checked':''} onchange="tick('${r.id}','${who}','${d}',this.checked)"></td>`).join('')}</tr>`});
+    h+=`</table></div>`;
+  }else h+=`<div class="muted">尚無每日例行,請在下方新增</div>`;
+  h+=`<h3>每週</h3>`;
+  rt('weekly').forEach(r=>{const p=periodKey(r,null,ws);h+=`<label style="display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);margin-bottom:6px"><input type="checkbox" ${D.checks[ckKey(r,who,p)]?'checked':''} onchange="tick('${r.id}','${who}','${p}',this.checked)">${esc(r.title)}</label>`});
+  if(!rt('weekly').length)h+=`<div class="muted">尚無每週例行</div>`;
+  h+=`<h3>每月</h3>`;
+  rt('monthly').forEach(r=>{const p=periodKey(r,null,ws);h+=`<label style="display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);margin-bottom:6px"><input type="checkbox" ${D.checks[ckKey(r,who,p)]?'checked':''} onchange="tick('${r.id}','${who}','${p}',this.checked)">${esc(r.title)}<span class="tag">${p.slice(5)}月${r.day?'・每月'+r.day+'日前':''}</span></label>`});
+  if(!rt('monthly').length)h+=`<div class="muted">尚無每月例行</div>`;
+  h+=`<details open style="margin-top:10px"><summary class="muted">新增 / 管理例行項目</summary>
+    ${D.routines.map(r=>`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span>${esc(r.title)}<span class="tag">${{daily:'每日',weekly:'每週',monthly:'每月'}[r.freq]}・${r.owner}</span></span><button class="btn r" onclick="delRoutine('${r.id}')">刪除</button></div>`).join('')}
+    <div class="grid" style="margin-top:8px">
+      <div class="full"><label>新增項目名稱</label><input type="text" id="nr_t"></div>
+      <div><label>頻率</label><select id="nr_f"><option value="daily">每日</option><option value="weekly">每週</option><option value="monthly">每月</option></select></div>
+      <div><label>對象</label><select id="nr_o"><option>全員</option>${MEMBERS.filter(m=>m!==ADVISOR).map(m=>`<option ${m===who?'selected':''}>${m}</option>`).join('')}</select></div>
+      <div><label>每月幾日前(僅每月)</label><input type="number" id="nr_d" min="1" max="31"></div>
+      <div style="align-self:end"><button class="btn" onclick="addRoutine()">新增</button></div>
+    </div></details></div>`;
+
+  // 專案
+  const ps=wk.projects.filter(p=>p.owner===who);
+  h+=`<div class="card"><h2>二、專案工作<button class="btn" onclick="addProject('${who}')">＋新增</button></h2>`;
+  if(!ps.length)h+=`<div class="muted">本週尚無專案項目</div>`;
+  ps.forEach(p=>{
+    h+=`<div class="item ${p.status!=='完成'&&p.due&&p.due<td?'late':''} ${p.status==='完成'?'done':''}"><div class="grid">
+      <div class="full"><label>專案/案場${p.status!=='完成'&&p.due&&p.due<td?'<span class="tag late">逾期</span>':''}</label><input type="text" value="${esc(p.name)}" onchange="upP('${p.id}','name',this.value)"></div>
+      <div><label>交辦日</label><input type="date" value="${p.assigned||''}" onchange="upP('${p.id}','assigned',this.value)"></div>
+      <div><label>期限</label><input type="date" value="${p.due||''}" onchange="upP('${p.id}','due',this.value)"></div>
+      <div class="full"><label>本週工作項目</label><textarea onchange="upP('${p.id}','work',this.value)">${esc(p.work)}</textarea></div>
+      <div><label>進度 %</label><input type="number" min="0" max="100" value="${p.progress||0}" onchange="upP('${p.id}','progress',this.value)"></div>
+      <div><label>狀態</label><select onchange="upP('${p.id}','status',this.value)">${STATUS_P.map(x=>`<option ${x===p.status?'selected':''}>${x}</option>`).join('')}</select></div>
+      <div class="full"><label>下週預計</label><textarea onchange="upP('${p.id}','next',this.value)">${esc(p.next)}</textarea></div>
+      <div class="full"><label>需協助事項</label><input type="text" value="${esc(p.help)}" onchange="upP('${p.id}','help',this.value)"></div>
+    </div><div style="text-align:right;margin-top:6px"><button class="btn r" onclick="delP('${p.id}')">刪除</button></div></div>`;
+  });
+  h+=`</div>`;
+
+  h+=adhocCard(who);
+
+  // 總結
+  h+=`<div class="card"><h2>四、本週總結</h2>
+    <label>本週重點</label><textarea onchange="upS('hi',this.value)">${esc(sm.hi)}</textarea>
+    <label style="margin-top:8px">遇到的問題</label><textarea onchange="upS('pb',this.value)">${esc(sm.pb)}</textarea>
+    <label style="margin-top:8px">下週重點</label><textarea onchange="upS('nx',this.value)">${esc(sm.nx)}</textarea>
+    <div style="margin-top:10px"><button class="btn g" onclick="copyText('${who}')">複製週報文字(貼到 LINE)</button></div></div>`;
+  return h;
+}
+
+/* ---------- 動作 ---------- */
+function tick(rid,who,per,on){const k=rid+'|'+who+'|'+per;if(on)S.data.checks[k]=1;else delete S.data.checks[k];save();refreshKpi()}
+function refreshKpi(){const y=window.scrollY;render();window.scrollTo(0,y)}
+function addRoutine(){
+  const t=$('#nr_t').value.trim();if(!t)return;
+  const r={id:uid(),title:t,freq:$('#nr_f').value,owner:$('#nr_o').value};
+  const d=parseInt($('#nr_d').value);if(r.freq==='monthly'&&d)r.day=d;
+  S.data.routines.push(r);save();render();
+}
+function delRoutine(id){if(!confirm('刪除這個例行項目?'))return;S.data.routines=S.data.routines.filter(r=>r.id!==id);save();render()}
+function addProject(who){ensureWeek(S.ws).projects.push({id:uid(),owner:who,name:'',assigned:today(),due:'',work:'',progress:0,status:'進行中',next:'',help:''});save();render()}
+function findP(id){return ensureWeek(S.ws).projects.find(p=>p.id===id)}
+function upP(id,k,v){const p=findP(id);if(!p)return;p[k]=k==='progress'?Math.max(0,Math.min(100,+v||0)):v;save();if(k==='status'||k==='due')refreshKpi()}
+function delP(id){if(!confirm('刪除這個專案項目?'))return;const w=ensureWeek(S.ws);w.projects=w.projects.filter(p=>p.id!==id);save();render()}
+function addAdhoc(who){S.data.adhoc.push({id:uid(),owner:who,title:'',created:today(),due:'',status:'未處理',note:''});save();render()}
+function upA(id,k,v){const a=S.data.adhoc.find(x=>x.id===id);if(!a)return;a[k]=v;if(k==='status'){a.doneDate=v==='完成'?today():''}save();if(k==='status'||k==='due')refreshKpi()}
+function delA(id){if(!confirm('刪除這筆交辦?'))return;S.data.adhoc=S.data.adhoc.filter(a=>a.id!==id);save();render()}
+function upS(k,v){const key=S.ws+'|'+S.who;S.data.summaries[key]=S.data.summaries[key]||{};S.data.summaries[key][k]=v;save()}
+
+function reportText(who){
+  const D=S.data,ws=S.ws,wk=ensureWeek(ws),s=stats(who,ws),sm=D.summaries[ws+'|'+who]||{};
+  let t=`【${who} 每週工作回報】${ws.replace(/-/g,'/')}–${weekEnd(ws).slice(5).replace('-','/')}\n完成率 ${s.pct}%(${s.done}/${s.total})\n`;
+  const ps=who===ADVISOR?[]:wk.projects.filter(p=>p.owner===who);
+  if(ps.length){t+='\n■ 專案\n';ps.forEach(p=>{t+=`・${p.name||'(未命名)'}｜${p.status} ${p.progress||0}%${p.due?'｜期限 '+p.due.slice(5).replace('-','/'):''}\n  本週:${p.work||'-'}\n  下週:${p.next||'-'}${p.help?`\n  需協助:${p.help}`:''}\n`})}
+  const as=adhocFor(who,ws);
+  if(as.length){t+='\n■ 老闆交辦\n';as.forEach(a=>{t+=`・${a.title||'(未命名)'}｜${a.status}${a.due?'｜期限 '+a.due.slice(5).replace('-','/'):''}${a.note?'｜'+a.note:''}\n`})}
+  if(sm.hi)t+=`\n■ 本週重點\n${sm.hi}\n`;
+  if(sm.pb)t+=`\n■ 問題\n${sm.pb}\n`;
+  if(sm.nx)t+=`\n■ 下週重點\n${sm.nx}\n`;
+  return t;
+}
+async function copyText(who){
+  const t=reportText(who);
+  try{await navigator.clipboard.writeText(t);alert('已複製,可貼到 LINE')}
+  catch(e){prompt('請全選複製:',t)}
+}
+
+/* ---------- 設定 ---------- */
+function openSet(){const c=cfg();$('#c_owner').value=c.owner||'alexanderliao1010';$('#c_repo').value=c.repo||'weekly-report-data';$('#c_token').value=c.token||'';dlg.showModal()}
+function saveSet(){
+  localStorage.setItem('wr_cfg',JSON.stringify({owner:$('#c_owner').value.trim(),repo:$('#c_repo').value.trim(),token:$('#c_token').value.trim()}));
+  dlg.close();load();
+}
+load();
+</script>
+</body>
+</html>
